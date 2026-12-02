@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>바이브 코딩 프로젝트 모아보기</title>
+
+  <!-- ===================== 스타일(CSS) ===================== -->
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      background: #f5f6f8;
+      color: #222;
+    }
+
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 24px 16px 48px;
+    }
+
+    /* ---------- 1. 상단 ---------- */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .header h1 { margin: 0; font-size: 24px; }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+    .last-updated { font-size: 14px; color: #666; }
+
+    .refresh-btn {
+      padding: 8px 16px;
+      font-size: 14px;
+      border: none;
+      border-radius: 8px;
+      background: #2f6fed;
+      color: white;
+      cursor: pointer;
+    }
+    .refresh-btn:hover { background: #1f58c9; }
+    .refresh-btn:disabled { background: #9db7ef; cursor: wait; } /* 불러오는 동안 */
+
+    /* ---------- 2. 필터 줄 ---------- */
+    .filters {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .filter-btn {
+      padding: 6px 14px;
+      font-size: 14px;
+      border: 1px solid #ccc;
+      border-radius: 999px;
+      background: white;
+      cursor: pointer;
+    }
+    .filter-btn.active {          /* 지금 선택된 버튼 */
+      background: #222;
+      color: white;
+      border-color: #222;
+    }
+    .easy-only {
+      margin-left: auto;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    /* ---------- 4. 상태 메시지 ---------- */
+    .status {
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      line-height: 1.5;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status.info,
+    .status.loading { background: #eef3ff; color: #2f4f9e; }
+    .status.success { background: #e8f7ec; color: #1b6b30; }
+    .status.error   { background: #fdecec; color: #a3261b; }
+    /* 불러오는 중일 때 앞에 빙글빙글 도는 동그라미 */
+    .status.loading::before {
+      content: "";
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      border: 2px solid #9db7ef;
+      border-top-color: #2f4f9e;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* 카드가 하나도 없을 때 안내 문구 */
+    .empty {
+      grid-column: 1 / -1;          /* 카드 칸을 가로로 전부 차지 */
+      text-align: center;
+      padding: 48px 16px;
+      color: #777;
+      background: white;
+      border: 1px dashed #d0d4da;
+      border-radius: 12px;
+      margin: 0;
+    }
+
+    /* ---------- 3. 카드 목록 ---------- */
+    .card-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: white;
+      border: 1px solid #e3e5e8;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: box-shadow 0.15s, transform 0.15s;
+    }
+    .card:hover {
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+      transform: translateY(-2px);
+    }
+    .card-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: #1a4fc4;
+      text-decoration: none;
+    }
+    .card-title:hover { text-decoration: underline; }
+    .card-desc { margin: 0; font-size: 14px; color: #555; line-height: 1.5; }
+    .card-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 13px;
+      color: #666;
+      margin-top: auto;
+    }
+
+    /* 배지(작은 이름표) 공통 모양 */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    /* 출처 배지 */
+    .badge.github { background: #24292f; color: white; }
+    .badge.hn     { background: #ff6600; color: white; }
+    /* 난이도 배지 */
+    .badge.easy    { background: #d7f5dd; color: #1b7a32; } /* 초록 */
+    .badge.medium  { background: #fff3c4; color: #8a6d00; } /* 노랑 */
+    .badge.hard    { background: #fddcdc; color: #b42318; } /* 빨강 */
+    .badge.unknown { background: #e6e6e6; color: #555; }    /* 회색 */
+  </style>
+</head>
+
+<body>
+  <div class="container">
+
+    <!-- ===================== 1. 상단 ===================== -->
+    <header class="header">
+      <h1>바이브 코딩 프로젝트 모아보기</h1>
+      <div class="header-right">
+        <span class="last-updated" id="lastUpdated">마지막 갱신: 아직 없음</span>
+        <button class="refresh-btn" id="refreshBtn">새로고침</button>
+      </div>
+    </header>
+
+    <!-- ===================== 2. 필터 줄 ===================== -->
+    <div class="filters">
+      <!-- data-source: 버튼마다 어떤 출처를 보여줄지 적어 둔 값 -->
+      <button class="filter-btn active" data-source="all">전체</button>
+      <button class="filter-btn" data-source="github">깃허브</button>
+      <button class="filter-btn" data-source="hn">해외</button>
+      <label class="easy-only">
+        <input type="checkbox" id="easyOnly"> 쉬움만 보기
+      </label>
+    </div>
+
+    <!-- ===================== 4. 상태 메시지 ===================== -->
+    <div class="status info" id="status" lang="ko">불러오는 중...</div>
+
+    <!-- ===================== 3. 카드 목록 ===================== -->
+    <!-- 카드는 아래 JavaScript가 데이터로 만들어서 여기에 넣어요. -->
+    <main class="card-list" id="cardList"></main>
+  </div>
+
+  <!-- ===================== 동작(JavaScript) ===================== -->
+  <script>
+    // 화면에서 자주 쓰는 요소를 미리 찾아 둬요.
+    const refreshBtn  = document.getElementById("refreshBtn");
+    const statusBox   = document.getElementById("status");
+    const cardList    = document.getElementById("cardList");
+    const lastUpdated = document.getElementById("lastUpdated");
+    const easyOnlyBox = document.getElementById("easyOnly");
+    const filterBtns  = document.querySelectorAll(".filter-btn");
+
+    // ---------- 앱의 "현재 상태" ----------
+    // 화면은 언제나 이 세 값을 보고 다시 그려요.
+    let allItems      = [];      // 불러온 전체 목록 (필터 전)
+    let currentSource = "all";   // "all" | "github" | "hn"
+    let easyOnly      = false;   // "쉬움만 보기" 체크 여부
+
+    // ---------- 상태 메시지 보여주기 ----------
+    // type에 따라 색이 바뀌어요: "info"(파랑) "loading"(파랑+빙글) "success"(초록) "error"(빨강)
+    function setStatus(text, type) {
+      statusBox.textContent = text;
+      statusBox.className = "status " + (type || "info");
+    }
+
+    // ---------- 너무 오래 걸리면 포기하는 fetch ----------
+    // 인터넷이 아주 느리면 fetch가 끝없이 기다릴 수 있어서 15초 뒤에 멈춰요.
+    const TIMEOUT_MS = 15000;
+
+    async function fetchWithTimeout(url) {
+      const controller = new AbortController();
+      const timer = setTimeout(function () { controller.abort(); }, TIMEOUT_MS);
+      try {
+        return await fetch(url, { signal: controller.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    // ---------- 오류를 사람이 읽기 쉬운 말로 바꾸기 ----------
+    function friendlyError(error) {
+      if (error.name === "AbortError") return "응답이 너무 늦어요";
+      if (error.name === "TypeError")  return "인터넷 연결을 확인하세요";   // 네트워크가 끊기면 TypeError가 나요.
+      return error.message;
+    }
+
+    // 깃허브 검색 주소: "vibe coding"이 들어간 저장소를 별 많은 순으로 30개
+    const GITHUB_URL =
+      "https://api.github.com/search/repositories" +
+      "?q=" + encodeURIComponent('"vibe coding"') +
+      "&sort=stars&order=desc&per_page=30";
+
+    // ---------- 깃허브에서 저장소 목록 가져오기 ----------
+    async function fetchGithub() {
+      const response = await fetchWithTimeout(GITHUB_URL);
+      if (response.status === 403 || response.status === 429) {
+        // 로그인 없이 쓰는 깃허브 검색은 1분에 10번까지만 돼요.
+        throw new Error("요청 한도를 넘었어요. 1분 뒤에 다시 눌러주세요");
+      }
+      if (!response.ok) {
+        throw new Error("응답 오류 " + response.status);
+      }
+      const data = await response.json();
+
+      // 깃허브 응답에서 카드에 필요한 정보만 골라 새 모양으로 바꿔요.
+      return data.items.map(function (repo) {
+        return {
+          source: "github",
+          title: repo.name,
+          url: repo.html_url,
+          description: repo.description || "설명이 없어요.",
+          popularity: repo.stargazers_count,
+          language: repo.language || "",
+          size: repo.size              // 4단계(난이도)에서 쓸 값, KB 단위
+        };
+      });
+    }
+
+    // Hacker News 검색 주소: "vibe coding"이 들어간 Show HN 글 200개
+    // (검색 결과는 관련도 순이라서, 받아온 뒤에 추천 많은 순으로 다시 정렬해요.)
+    const HN_URL =
+      "https://hn.algolia.com/api/v1/search" +
+      "?query=" + encodeURIComponent("vibe coding") +
+      "&tags=show_hn&hitsPerPage=200";
+
+    // HN 글 본문은 HTML이 섞여 있어서 글자만 뽑아내요. (예: "<p>Hi HN" → "Hi HN")
+    function htmlToText(html) {
+      const box = document.createElement("div");
+      box.innerHTML = html.replace(/<p>/gi, " ");   // 문단이 바뀌는 곳에 띄어쓰기를 넣어요.
+      return box.textContent.trim();
+    }
+
+    // 주소에서 사이트 이름만 뽑아요. (예: "https://nut.new/abc" → "nut.new")
+    // 이상한 주소가 와도 앱이 멈추지 않도록 try/catch로 감싸요.
+    function siteName(url) {
+      try {
+        return new URL(url).hostname;
+      } catch (e) {
+        return "링크";
+      }
+    }
+
+    // ---------- Hacker News에서 글 목록 가져오기 ----------
+    async function fetchHN() {
+      const response = await fetchWithTimeout(HN_URL);
+      if (!response.ok) {
+        throw new Error("응답 오류 " + response.status);
+      }
+      const data = await response.json();
+
+      const items = data.hits.map(function (hit) {
+        // 원래 글 주소. 링크가 없는 글은 HN 토론 페이지로 보내요.
+        const hnPage = "https://news.ycombinator.com/item?id=" + hit.objectID;
+
+        // 설명: 본문 앞부분, 본문이 없으면 사이트 주소와 댓글 수
+        let description;
+        if (hit.story_text) {
+          description = htmlToText(hit.story_text).slice(0, 140) + "…";
+        } else if (hit.url) {
+          description = siteName(hit.url) + " · 댓글 " + hit.num_comments + "개";
+        } else {
+          description = "댓글 " + hit.num_comments + "개";
+        }
+
+        return {
+          source: "hn",
+          title: hit.title.replace(/^Show HN:\s*/i, ""),  // 앞의 "Show HN:"은 떼요.
+          url: hit.url || hnPage,
+          description: description,
+          popularity: hit.points || 0,
+          language: ""
+        };
+      });
+
+      // 추천(points) 많은 순으로 정렬해서 위에서 30개만
+      items.sort(function (a, b) { return b.popularity - a.popularity; });
+      return items.slice(0, 30);
+    }
+
+    // ---------- 두 목록을 번갈아 섞기 ----------
+    // 깃허브 별 수(수만 개)와 HN 추천 수(수백 개)는 크기가 달라서
+    // 그냥 숫자로 정렬하면 깃허브가 위를 다 차지해요.
+    // 그래서 각자 인기순으로 정렬한 뒤 깃허브 1, HN 1, 깃허브 2, HN 2 ... 순서로 섞어요.
+    function mixLists(listA, listB) {
+      const mixed = [];
+      const longest = Math.max(listA.length, listB.length);
+      for (let i = 0; i < longest; i++) {
+        if (i < listA.length) mixed.push(listA[i]);
+        if (i < listB.length) mixed.push(listB[i]);
+      }
+      return mixed;
+    }
+
+    // ---------- 난이도 정하기 ----------
+    // 기준 숫자는 여기서만 바꾸면 돼요. (깃허브 size 값은 KB 단위, 1000KB = 약 1MB)
+    const EASY_MAX_KB   = 1000;    // 이보다 작고 웹 언어면 "쉬움"
+    const MEDIUM_MAX_KB = 10000;   // 이보다 작으면 "보통" (약 10MB)
+    const WEB_LANGUAGES = ["HTML", "CSS", "JavaScript"];
+
+    // 결과: { level: "easy" | "medium" | "hard" | "unknown", label: 화면에 보일 글자 }
+    function getDifficulty(item) {
+      // HN 글은 저장소 정보가 없어서 판단할 수 없어요.
+      if (item.source !== "github") {
+        return { level: "unknown", label: "미분류" };
+      }
+      const isWeb = WEB_LANGUAGES.includes(item.language);
+
+      if (item.size < EASY_MAX_KB && isWeb) {
+        return { level: "easy", label: "쉬움" };
+      }
+      if (item.size < MEDIUM_MAX_KB) {
+        // 작지만 웹 언어가 아닌 저장소(파이썬, 문서 모음 등)도 여기로 와요.
+        return { level: "medium", label: "보통" };
+      }
+      return { level: "hard", label: "어려움" };
+    }
+
+    // ---------- 항목 하나로 카드 하나 만들기 ----------
+    function makeCard(item) {
+      const card = document.createElement("article");
+      card.className = "card";
+      // 카드 내용은 영어라고 브라우저에 알려줘요. 그래야 브라우저 번역이 이 부분을 번역해요.
+      card.lang = "en";
+
+      // 출처 배지
+      const badgeWrap = document.createElement("span");
+      const sourceBadge = document.createElement("span");
+      if (item.source === "github") {
+        sourceBadge.className = "badge github";
+        sourceBadge.textContent = "깃허브";
+      } else {
+        sourceBadge.className = "badge hn";
+        sourceBadge.textContent = "HN";
+      }
+      badgeWrap.appendChild(sourceBadge);
+
+      // 제목 (누르면 새 탭에서 열림)
+      const title = document.createElement("a");
+      title.className = "card-title";
+      title.href = item.url;
+      title.target = "_blank";
+      title.rel = "noopener";
+      title.textContent = item.title;
+
+      // 설명
+      const desc = document.createElement("p");
+      desc.className = "card-desc";
+      desc.textContent = item.description;
+
+      // 아래쪽 정보: 인기(깃허브는 ⭐ 별 수, HN은 ▲ 추천 수), 주 언어
+      const meta = document.createElement("div");
+      meta.className = "card-meta";
+
+      const popularity = document.createElement("span");
+      const icon = item.source === "github" ? "⭐ " : "▲ ";
+      popularity.textContent = icon + item.popularity.toLocaleString();
+      meta.appendChild(popularity);
+
+      // 난이도 배지 (색은 CSS의 .badge.easy / .medium / .hard / .unknown이 정해요)
+      const difficulty = getDifficulty(item);
+      const diffBadge = document.createElement("span");
+      diffBadge.className = "badge " + difficulty.level;
+      diffBadge.textContent = difficulty.label;
+      meta.appendChild(diffBadge);
+
+      if (item.language) {
+        const lang = document.createElement("span");
+        lang.textContent = item.language;
+        meta.appendChild(lang);
+      }
+
+      card.append(badgeWrap, title, desc, meta);
+      return card;
+    }
+
+    // ---------- 필터 조건에 맞는 항목만 고르기 ----------
+    function getFilteredItems() {
+      return allItems.filter(function (item) {
+        // 1) 출처 필터: "전체"가 아니면 출처가 같은 것만
+        if (currentSource !== "all" && item.source !== currentSource) {
+          return false;
+        }
+        // 2) 쉬움만 보기: 체크되어 있으면 난이도가 "easy"인 것만
+        if (easyOnly && getDifficulty(item).level !== "easy") {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    // ---------- 현재 상태대로 카드 목록 다시 그리기 ----------
+    function render() {
+      const items = getFilteredItems();
+      cardList.innerHTML = "";              // 예전 카드를 지워요.
+
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty";
+        // 아예 불러온 게 없을 때와, 필터 때문에 0개일 때를 다르게 안내해요.
+        empty.textContent = allItems.length === 0
+          ? "아직 데이터가 없어요. 새로고침을 눌러주세요."
+          : "조건에 맞는 항목이 없어요. 필터를 바꿔 보세요.";
+        cardList.appendChild(empty);
+        return;
+      }
+      items.forEach(function (item) {
+        cardList.appendChild(makeCard(item));
+      });
+    }
+
+    // ---------- 새 목록을 받아서 상태에 넣고 다시 그리기 ----------
+    function showCards(items) {
+      allItems = items;
+      render();
+    }
+
+    // ---------- 필터 버튼 누르기 ----------
+    filterBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        currentSource = btn.dataset.source;   // 버튼에 적어 둔 data-source 값
+        // 누른 버튼만 검게(active) 칠하고 나머지는 풀어요.
+        filterBtns.forEach(function (b) {
+          b.classList.toggle("active", b === btn);
+        });
+        render();
+      });
+    });
+
+    // ---------- "쉬움만 보기" 체크박스 ----------
+    easyOnlyBox.addEventListener("change", function () {
+      easyOnly = easyOnlyBox.checked;
+      render();
+    });
+
+    // ---------- 지금 시각을 "12월 1일 02:51" 모양으로 ----------
+    function formatTime(date) {
+      const hh = String(date.getHours()).padStart(2, "0");
+      const mm = String(date.getMinutes()).padStart(2, "0");
+      return (date.getMonth() + 1) + "월 " + date.getDate() + "일 " + hh + ":" + mm;
+    }
+
+    // ---------- 브라우저에 저장하기 / 불러오기 (localStorage) ----------
+    // localStorage는 글자만 저장할 수 있어서 JSON.stringify로 글자로 바꿔 넣고,
+    // 꺼낼 때 JSON.parse로 다시 목록으로 되돌려요.
+    // 저장이 막힌 환경(시크릿 창 설정, 미리보기 등)에서도 앱이 멈추지 않게 try/catch로 감싸요.
+    const STORAGE_KEY = "vibeProjects.v1";
+
+    function saveData(items, savedAt) {
+      try {
+        const data = { items: items, savedAt: savedAt.toISOString() };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (e) {
+        console.warn("저장하지 못했어요:", e);
+      }
+    }
+
+    function loadData() {
+      try {
+        const text = localStorage.getItem(STORAGE_KEY);
+        if (!text) return null;                      // 저장된 게 없음
+        const data = JSON.parse(text);
+        if (!Array.isArray(data.items)) return null; // 모양이 이상하면 무시
+        return { items: data.items, savedAt: new Date(data.savedAt) };
+      } catch (e) {
+        console.warn("저장된 데이터를 읽지 못했어요:", e);
+        return null;
+      }
+    }
+
+    // ---------- 새로고침 버튼을 눌렀을 때 ----------
+    async function refresh() {
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "불러오는 중...";
+      setStatus("불러오는 중...", "loading");
+      // 두 곳에 동시에 요청해요. allSettled는 한쪽이 실패해도 다른 쪽 결과를 버리지 않아요.
+      const results = await Promise.allSettled([fetchGithub(), fetchHN()]);
+      const githubResult = results[0];
+      const hnResult = results[1];
+
+      // 한쪽이 실패하면 그쪽은 지금 화면에 있던 예전 항목을 그대로 써요.
+      // (예: 깃허브만 1분 제한에 걸려도 깃허브 카드가 사라지지 않게)
+      function previous(source) {
+        return allItems.filter(function (item) { return item.source === source; });
+      }
+      const githubItems = githubResult.status === "fulfilled" ? githubResult.value : previous("github");
+      const hnItems     = hnResult.status === "fulfilled" ? hnResult.value : previous("hn");
+
+      if (githubResult.status === "rejected" && hnResult.status === "rejected") {
+        // 둘 다 실패: 예전 카드(저장된 목록)는 그대로 두고 실패 메시지만 보여줘요.
+        const ghReason = friendlyError(githubResult.reason);
+        const hnReason = friendlyError(hnResult.reason);
+        // 두 이유가 같으면(예: 인터넷 끊김) 한 번만 써요.
+        const reason = ghReason === hnReason ? ghReason : "깃허브: " + ghReason + " / HN: " + hnReason;
+        setStatus("불러오기 실패: 잠시 후 다시 시도하세요 (" + reason + ")", "error");
+      } else {
+        const items = mixLists(githubItems, hnItems);
+        const now = new Date();
+        showCards(items);
+        lastUpdated.textContent = "마지막 갱신: " + formatTime(now);
+        saveData(items, now);   // 다음에 열 때 바로 보이도록 저장
+
+        let message, type;
+        if (githubResult.status === "rejected") {
+          message = "HN " + hnItems.length + "개를 새로 불러왔어요. 깃허브는 실패해서 예전 목록을 그대로 보여줘요 (" +
+            friendlyError(githubResult.reason) + ")";
+          type = "error";
+        } else if (hnResult.status === "rejected") {
+          message = "깃허브 " + githubItems.length + "개를 새로 불러왔어요. HN은 실패해서 예전 목록을 그대로 보여줘요 (" +
+            friendlyError(hnResult.reason) + ")";
+          type = "error";
+        } else {
+          message = "깃허브 " + githubItems.length + "개, HN " + hnItems.length + "개를 불러왔어요.";
+          type = "success";
+        }
+        setStatus(message, type);
+      }
+
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = "새로고침";
+    }
+
+    refreshBtn.addEventListener("click", refresh);
+
+    // ---------- 페이지를 처음 열었을 때 ----------
+    // 저장된 목록이 있으면 그걸 보여주고, 없으면 "아직 데이터가 없어요" 화면을 보여줘요.
+    const saved = loadData();
+    if (saved) {
+      showCards(saved.items);
+      lastUpdated.textContent = "마지막 갱신: " + formatTime(saved.savedAt);
+      setStatus("저장해 둔 목록 " + saved.items.length + "개를 보여주고 있어요. 새 목록은 새로고침을 누르세요.", "info");
+    } else {
+      showCards([]);
+      setStatus("새로고침을 누르면 깃허브와 Hacker News에서 목록을 불러와요.", "info");
+    }
+  </script>
+</body>
+</html>
