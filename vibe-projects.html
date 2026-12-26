@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>바이브 코딩 프로젝트 모아보기</title>
+  <meta name="claude:search" content="바이브 코딩으로 만든 게임, 3D 장면, 앱을 깃허브와 Hacker News에서 모아 카드로 보여주는 페이지. 강좌와 모음집은 걸러내고, 출처 필터와 쉬움만 보기로 골라 볼 수 있다.">
 
   <!-- ===================== 스타일(CSS) ===================== -->
   <style>
@@ -144,6 +145,8 @@
       text-decoration: none;
     }
     .card-title:hover { text-decoration: underline; }
+    .card-name { font-size: 13px; color: #777; overflow-wrap: anywhere; }
+    .card-title { overflow-wrap: anywhere; }
     .card-desc { margin: 0; font-size: 14px; color: #555; line-height: 1.5; }
     .card-meta {
       display: flex;
@@ -245,40 +248,96 @@
     // ---------- 오류를 사람이 읽기 쉬운 말로 바꾸기 ----------
     function friendlyError(error) {
       if (error.name === "AbortError") return "응답이 너무 늦어요";
-      if (error.name === "TypeError")  return "인터넷 연결을 확인하세요";   // 네트워크가 끊기면 TypeError가 나요.
+      if (error.name === "TypeError")  return "외부 사이트에 연결하지 못했어요. Claude 안에서는 새로고침이 안 돼요";   // 네트워크가 끊기면 TypeError가 나요.
       return error.message;
     }
 
-    // 깃허브 검색 주소: "vibe coding"이 들어간 저장소를 별 많은 순으로 30개
-    const GITHUB_URL =
-      "https://api.github.com/search/repositories" +
-      "?q=" + encodeURIComponent('"vibe coding"') +
-      "&sort=stars&order=desc&per_page=30";
+    // ---------- 무엇을 모을지 정하는 규칙 (여기만 고치면 돼요) ----------
+    // "vibe coding"으로 찾으면 강좌가 나와요. 작품은 "~로 만들었어요"라고 쓰기 때문에
+    // 그런 표현으로 여러 번 검색해서 합쳐요. (깃허브 검색은 1분에 10번까지)
+    const GITHUB_QUERIES = [
+      '"built with claude code" in:description',
+      '"made with claude" in:description',
+      '"vibe coded" game in:description',
+      '"vibecoded" in:description'
+    ];
+    const MAX_PER_SOURCE = 50;
 
-    // ---------- 깃허브에서 저장소 목록 가져오기 ----------
-    async function fetchGithub() {
-      const response = await fetchWithTimeout(GITHUB_URL);
+    // 설명에 이런 말이 있어야 "바이브 코딩으로 만든 작품"으로 봐요.
+    const MADE_WITH_AI = /\bvibe[- ]?coded\b|\b(built|made|created|developed|build)\b.{0,40}\b(claude|vibe[- ]?coding)/i;
+
+    // 이런 말이 있으면 빼요: 강좌·모음집, 개발자용 도구, 게임 치트
+    const NOT_FUN = new RegExp([
+      "awesome", "curated", "collection of", "tutorial", "course", "guide", "learn ", "beginner", "workshop",
+      "best.practice", "checklist", "prompts?\\b", "workflow", "template", "starter", "boilerplate", "framework",
+      "toolkit", "\\bsdk\\b", "\\bskills?\\b", "(\\b|_)mcp(\\b|_)", "plugin", "\\bagents?\\b", "multi-agent", "coding agent",
+      "for vibe.?cod", "of vibe.?cod", "your vibe", "vibe.?coding product", "vibe.?coding platform", "not vibe",
+      "security", "vulnerab", "exploit", "lead generation", "usage limit", "specs?\\b", "sdlc", "claude code alternative",
+      "coding env", "coding sessions", "app builder", "artifactory", "dependency", "data layer", "api keys", "proxy", "threat", "crm", "llms are saying",
+      "cheat", "skin changer", "external for", "\\bbot\\b",
+      "教程", "入门", "课程", "大全", "指南"
+    ].join("|"), "i");
+
+    // 이런 말이 있으면 앞쪽에 보여줘요: 게임, 3D, 음악, 신기한 기기처럼 구경하는 재미가 있는 것
+    const EYE_CATCHING = /game|\bplay|3d\b|4d\b|three\.?js|webgpu|webgl|ocean|world|planet|solar|\bspace|\bfly|\bfish\b|swim|chess|music|synth|\bsong|meme|old (iphone|phone)|walmart phone|gesture|webcam|hands|esp32|desk buddy|operating system|web os|fractal|bookshelf|recipe|starcraft|airpods|skin model|novel|investor clone/i;
+
+    // 구경거리를 앞으로, 그 안에서는 인기순으로 정렬해요.
+    function byFun(a, b) {
+      const funA = EYE_CATCHING.test(a.title) ? 1 : 0;
+      const funB = EYE_CATCHING.test(b.title) ? 1 : 0;
+      return funB - funA || b.popularity - a.popularity;
+    }
+
+    function isFun(text) {
+      return !NOT_FUN.test(text);
+    }
+
+    // ---------- 깃허브에서 작품 목록 가져오기 ----------
+    async function searchGithub(query) {
+      const response = await fetchWithTimeout(
+        "https://api.github.com/search/repositories?q=" + encodeURIComponent(query) +
+        "&sort=stars&order=desc&per_page=100");
       if (response.status === 403 || response.status === 429) {
-        // 로그인 없이 쓰는 깃허브 검색은 1분에 10번까지만 돼요.
         throw new Error("요청 한도를 넘었어요. 1분 뒤에 다시 눌러주세요");
       }
       if (!response.ok) {
         throw new Error("응답 오류 " + response.status);
       }
-      const data = await response.json();
+      return (await response.json()).items;
+    }
 
-      // 깃허브 응답에서 카드에 필요한 정보만 골라 새 모양으로 바꿔요.
-      return data.items.map(function (repo) {
-        return {
-          source: "github",
-          title: repo.name,
-          url: repo.html_url,
-          description: repo.description || "설명이 없어요.",
-          popularity: repo.stargazers_count,
-          language: repo.language || "",
-          size: repo.size              // 4단계(난이도)에서 쓸 값, KB 단위
-        };
-      });
+    async function fetchGithub() {
+      const lists = await Promise.all(GITHUB_QUERIES.map(searchGithub));
+
+      // 같은 저장소가 여러 검색에 나올 수 있어서 주소를 열쇠로 하나만 남겨요.
+      const unique = new Map();
+      lists.flat().forEach(function (repo) { unique.set(repo.html_url, repo); });
+
+      return Array.from(unique.values())
+        .filter(function (repo) {
+          const desc = repo.description || "";
+          return MADE_WITH_AI.test(desc) && isFun(repo.name + " " + desc);
+        })
+        .map(function (repo) {
+          return {
+            source: "github",
+            name: repo.name,
+            title: shorten(repo.description, 110),   // 저장소 이름보다 설명이 훨씬 눈길을 끌어요.
+            url: repo.html_url,
+            description: "",
+            popularity: repo.stargazers_count,
+            language: repo.language || "",
+            size: repo.size
+          };
+        })
+        .sort(byFun)
+        .slice(0, MAX_PER_SOURCE);
+    }
+
+    // 긴 글은 단어 중간에서 끊기지 않게 줄여요.
+    function shorten(text, max) {
+      if (text.length <= max) return text;
+      return text.slice(0, max).replace(/\s+\S*$/, "") + "…";
     }
 
     // Hacker News 검색 주소: "vibe coding"이 들어간 Show HN 글 200개
@@ -313,7 +372,9 @@
       }
       const data = await response.json();
 
-      const items = data.hits.map(function (hit) {
+      const items = data.hits.filter(function (hit) {
+        return isFun(hit.title);
+      }).map(function (hit) {
         // 원래 글 주소. 링크가 없는 글은 HN 토론 페이지로 보내요.
         const hnPage = "https://news.ycombinator.com/item?id=" + hit.objectID;
 
@@ -337,9 +398,9 @@
         };
       });
 
-      // 추천(points) 많은 순으로 정렬해서 위에서 30개만
-      items.sort(function (a, b) { return b.popularity - a.popularity; });
-      return items.slice(0, 30);
+      // 구경거리 먼저, 그다음 추천(points) 많은 순으로 정렬해서 위에서부터 골라요
+      items.sort(byFun);
+      return items.slice(0, MAX_PER_SOURCE);
     }
 
     // ---------- 두 목록을 번갈아 섞기 ----------
@@ -434,7 +495,15 @@
         meta.appendChild(lang);
       }
 
-      card.append(badgeWrap, title, desc, meta);
+      card.append(badgeWrap, title);
+      if (item.name) {                       // 깃허브: 제목 아래에 저장소 이름을 작게
+        const name = document.createElement("span");
+        name.className = "card-name";
+        name.textContent = item.name;
+        card.appendChild(name);
+      }
+      if (item.description) card.appendChild(desc);
+      card.appendChild(meta);
       return card;
     }
 
@@ -508,7 +577,7 @@
     // localStorage는 글자만 저장할 수 있어서 JSON.stringify로 글자로 바꿔 넣고,
     // 꺼낼 때 JSON.parse로 다시 목록으로 되돌려요.
     // 저장이 막힌 환경(시크릿 창 설정, 미리보기 등)에서도 앱이 멈추지 않게 try/catch로 감싸요.
-    const STORAGE_KEY = "vibeProjects.v1";
+    const STORAGE_KEY = "vibeProjects.v2";
 
     function saveData(items, savedAt) {
       try {
@@ -588,14 +657,17 @@
 
     // ---------- 페이지를 처음 열었을 때 ----------
     // 저장된 목록이 있으면 그걸 보여주고, 없으면 "아직 데이터가 없어요" 화면을 보여줘요.
+    // 처음 열었을 때 보여줄 목록 (2026-12-26에 받아 둔 것)
+    const SNAPSHOT = [{"source": "github", "name": "VibeOS", "title": "A completely vibecoded operating system targeting Aarch64", "url": "https://github.com/kaansenol5/VibeOS", "description": "", "popularity": 1602, "language": "C", "size": 10676}, {"source": "hn", "title": "Draw a fish and watch it swim with the others", "url": "https://drawafish.com", "description": "drawafish.com · 댓글 234개", "popularity": 935, "language": ""}, {"source": "github", "name": "web-ocean", "title": "Real-time WebGPU ocean renderer written from scratch, no engine. FFT waves, whitecaps, sun glitter,…", "url": "https://github.com/Noniv/web-ocean", "description": "", "popularity": 1352, "language": "HTML", "size": 714}, {"source": "hn", "title": "I wrote a \"web OS\" based on the Apple Lisa's UI, with 1-bit graphics", "url": "https://alpha.lisagui.com/", "description": "alpha.lisagui.com · 댓글 142개", "popularity": 516, "language": ""}, {"source": "github", "name": "IPVIO-Stream", "title": "Vibecoded with Claude: a free, open-source IPTV player for Android TV & Fire TV. Skip intro, cast pages,…", "url": "https://github.com/Emrodev/IPVIO-Stream", "description": "", "popularity": 1023, "language": "Kotlin", "size": 164840}, {"source": "hn", "title": "Vibe coding a bookshelf with Claude Code", "url": "https://balajmarius.com/writings/vibe-coding-a-bookshelf-with-claude-code/", "description": "balajmarius.com · 댓글 210개", "popularity": 284, "language": ""}, {"source": "github", "name": "athenaion", "title": "A massive ancient Greek world built entirely in code with three.js. Zero assets, made with Claude Code (Opus…", "url": "https://github.com/Leonxlnx/athenaion", "description": "", "popularity": 745, "language": "JavaScript", "size": 62135}, {"source": "hn", "title": "I vibecoded a 35k LoC recipe app", "url": "https://www.recipeninja.ai", "description": "www.recipeninja.ai · 댓글 242개", "popularity": 126, "language": ""}, {"source": "github", "name": "vib-OS", "title": "World's First Vibecoded Operating System With Custom Kernel", "url": "https://github.com/viralcode/vib-OS", "description": "", "popularity": 475, "language": "C", "size": 25882}, {"source": "hn", "title": "Vibe Coding a static site on a $25 Walmart Phone", "url": "https://stetsonblake.com/%2425+Walmart+Phone+for+Hackers", "description": "stetsonblake.com · 댓글 87개", "popularity": 76, "language": ""}, {"source": "github", "name": "tower-of-time-game", "title": "Vibe coded Tower Defense type of game made for a game jam", "url": "https://github.com/maciej-trebacz/tower-of-time-game", "description": "", "popularity": 384, "language": "TypeScript", "size": 7375}, {"source": "hn", "title": "Wall Go – browser remake of a Devil's Plan 2 mini-game", "url": "https://schaoss.github.io/wall-go/", "description": "schaoss.github.io · 댓글 12개", "popularity": 33, "language": ""}, {"source": "github", "name": "walkman-tv", "title": "Native Android TV music player (Kotlin + Jetpack Compose for TV), remote-friendly UI for the big screen.…", "url": "https://github.com/SincereXing/walkman-tv", "description": "", "popularity": 199, "language": "Kotlin", "size": 9323}, {"source": "hn", "title": "Startup sci-fi novel that took me 5 years to write", "url": "https://www.blockchainednovel.com/", "description": "www.blockchainednovel.com · 댓글 14개", "popularity": 27, "language": ""}, {"source": "github", "name": "OldPhoneDeck", "title": "Turn an old iPhone into a Stream Deck for your Mac: app keys, now playing, widgets. No jailbreak. Built with…", "url": "https://github.com/GLAUCOMA82/OldPhoneDeck", "description": "", "popularity": 194, "language": "Swift", "size": 3338}, {"source": "hn", "title": "A real-time 4D fractal explorer in the browser using WebGPU", "url": "https://bryanjj.github.io/nebula/", "description": "bryanjj.github.io · 댓글 9개", "popularity": 26, "language": ""}, {"source": "github", "name": "atlantis", "title": "A procedural Atlantis you can fly through in the browser: a marble garden city with crystal towers, canals…", "url": "https://github.com/Noniv/atlantis", "description": "", "popularity": 178, "language": "JavaScript", "size": 22434}, {"source": "hn", "title": "Timur's Chess – A 14th century chess variant with giraffes", "url": "https://timurschess.com", "description": "timurschess.com · 댓글 7개", "popularity": 23, "language": ""}, {"source": "github", "name": "3d-Solar-System-ThreeJS", "title": "An 3d Solar System Made Using Three JS and VibeCoding", "url": "https://github.com/SoumyaEXE/3d-Solar-System-ThreeJS", "description": "", "popularity": 110, "language": "JavaScript", "size": 33128}, {"source": "hn", "title": "I built a voice AI investor clone for fun startup pitches", "url": "https://parthai.vercel.app/", "description": "parthai.vercel.app · 댓글 1개", "popularity": 12, "language": ""}, {"source": "github", "name": "deutsia-radio", "title": "A privacy-focused, censorship-resistant multinet Android radio player built with Claude Code. Supports I2P,…", "url": "https://github.com/deutsia/deutsia-radio", "description": "", "popularity": 87, "language": "Kotlin", "size": 20473}, {"source": "hn", "title": "I built a game on my old phone without knowing what I was building", "url": "https://www.kikkupico.com/posts/vibe-discovery/", "description": "www.kikkupico.com · 댓글 22개", "popularity": 11, "language": ""}, {"source": "github", "name": "desk-buddy", "title": "Lump: a little desk buddy on an ESP32-S3 glass prism display that shows what your Claude sessions are up to.…", "url": "https://github.com/joebentham/desk-buddy", "description": "", "popularity": 53, "language": "HTML", "size": 16210}, {"source": "hn", "title": "BananaOS, vibecoded operating system that boots on a 486 with ~11MB RAM", "url": "https://news.ycombinator.com/item?id=47183215", "description": "댓글 5개", "popularity": 11, "language": ""}, {"source": "github", "name": "esphome-touch-remote", "title": "Modular battery-powered touch remote for Home Assistant, built with ESPHome and LVGL on a Freenove ESP32-S3…", "url": "https://github.com/LucaPizzorno/esphome-touch-remote", "description": "", "popularity": 53, "language": "", "size": 84}, {"source": "hn", "title": "Infinity Arcade–Open-source local LLM showcase for generating games", "url": "https://github.com/lemonade-sdk/infinity-arcade", "description": "github.com · 댓글 0개", "popularity": 10, "language": ""}, {"source": "github", "name": "halo-above-the-clouds", "title": "A concrete ring restaurant above a sea of clouds: a real-time Three.js scene and a 45 s drone film, built…", "url": "https://github.com/Leonxlnx/halo-above-the-clouds", "description": "", "popularity": 51, "language": "JavaScript", "size": 1225}, {"source": "hn", "title": "YouTube Audio Player", "url": "https://y2audio.com/", "description": "y2audio.com · 댓글 15개", "popularity": 9, "language": ""}, {"source": "github", "name": "cab-9-chase", "title": "A rusty flying taxi, four police cars and a rain-soaked neon city, path traced from scratch in C++ and…", "url": "https://github.com/ezjones/cab-9-chase", "description": "", "popularity": 46, "language": "C++", "size": 17897}, {"source": "hn", "title": "I'm a dermatologist and I vibe coded a 3D biophysical skin model", "url": "https://www.drmagnuslynch.com/skin", "description": "www.drmagnuslynch.com · 댓글 0개", "popularity": 9, "language": ""}, {"source": "github", "name": "casa-ocaso", "title": "Real-time WebGPU recreation of a golden-hour cliffside living room in three.js, built with Claude Code", "url": "https://github.com/Leonxlnx/casa-ocaso", "description": "", "popularity": 39, "language": "JavaScript", "size": 134072}, {"source": "hn", "title": "Magenta Real-Time Music Generation Locally on iPhone, Without the GPU", "url": "https://github.com/mattmireles/magenta-realtime-2-iphone", "description": "github.com · 댓글 0개", "popularity": 9, "language": ""}, {"source": "github", "name": "yarn-planet", "title": "毛线星球 · Yarn Planet — a small-planet walking game in the browser: your path becomes a colored thread. Three.js…", "url": "https://github.com/makerjackie/yarn-planet", "description": "", "popularity": 29, "language": "TypeScript", "size": 1887}, {"source": "hn", "title": "15 Years of StarCraft II Balance Changes Visualized Interactively", "url": "https://p.migdal.pl/sc2-balance-timeline/", "description": "p.migdal.pl · 댓글 0개", "popularity": 9, "language": ""}, {"source": "github", "name": "megumi-meme-generator", "title": "a website to make memes. mainly vibecoded unfortunatley.", "url": "https://github.com/apollosense/megumi-meme-generator", "description": "", "popularity": 28, "language": "JavaScript", "size": 11131}, {"source": "hn", "title": "Llama 3.1 70B on a single RTX 3090 via NVMe-to-GPU bypassing the CPU", "url": "https://github.com/xaskasdf/ntransformer", "description": "github.com · 댓글 101개", "popularity": 395, "language": ""}, {"source": "github", "name": "claude-music-videos", "title": "Music videos made with Claude in Claude Code, every frame rendered from code: a Blender tabletop miniature…", "url": "https://github.com/IdkwhatImD0ing/claude-music-videos", "description": "", "popularity": 24, "language": "Python", "size": 6058}, {"source": "hn", "title": "I quit coding years ago. AI brought me back", "url": "https://calquio.com/finance/compound-interest", "description": "calquio.com · 댓글 433개", "popularity": 314, "language": ""}, {"source": "github", "name": "aurora-synth", "title": "AURORA 極光 — a hybrid synthesizer that runs in the browser (VA, wavetable, FM, physical modelling), built with…", "url": "https://github.com/pixbvr/aurora-synth", "description": "", "popularity": 21, "language": "JavaScript", "size": 1287}, {"source": "hn", "title": "Inspect and extract files from MSI installers directly in your browser", "url": "https://pymsi.readthedocs.io/en/latest/msi_viewer.html", "description": "pymsi.readthedocs.io · 댓글 24개", "popularity": 135, "language": ""}, {"source": "github", "name": "Suno-YouTube-aditazzz-Music", "title": "Music videos for aditazzz's AI Doompop songs, every frame drawn by code made with Claude and synced word by…", "url": "https://github.com/aditazzz/Suno-YouTube-aditazzz-Music", "description": "", "popularity": 20, "language": "Python", "size": 51549}, {"source": "hn", "title": "Time travel debugging AI for more reliable vibe coding", "url": "https://nut.new", "description": "nut.new · 댓글 52개", "popularity": 129, "language": ""}, {"source": "github", "name": "volumetric_cloud_atmosphere_scattering", "title": "Vibecoded Universal Planetary Volumetric Cloud & Scattering Atmosphere ", "url": "https://github.com/leoawen/volumetric_cloud_atmosphere_scattering", "description": "", "popularity": 19, "language": "HTML", "size": 15350}, {"source": "hn", "title": "uvx ptn, scan a QR, get a terminal in your phone", "url": "https://github.com/lyehe/porterminal", "description": "github.com · 댓글 43개", "popularity": 101, "language": ""}, {"source": "github", "name": "wave-ride", "title": "surf inside a giant wave with dolphins swimming in the wall. ride it in your browser. all code, no images, no…", "url": "https://github.com/StarKnightt/wave-ride", "description": "", "popularity": 18, "language": "HTML", "size": 15418}, {"source": "hn", "title": "Vibe Coding a $20k /Year Enterprise Logistics Platform", "url": "https://trmnl.com/blog/vibe-coding-shiphero", "description": "trmnl.com · 댓글 7개", "popularity": 33, "language": ""}, {"source": "github", "name": "SomaFM-for-CardPuter", "title": "Internet radio player for M5Stack Cardputer streaming all SOMA FM channels. Made with Claude Opus 4.6", "url": "https://github.com/dr3d/SomaFM-for-CardPuter", "description": "", "popularity": 16, "language": "C++", "size": 294}, {"source": "hn", "title": "Verysmall.site – vibecode single page websites", "url": "https://verysmall.site", "description": "verysmall.site · 댓글 14개", "popularity": 29, "language": ""}, {"source": "github", "name": "cube-basher", "title": "Cube Basher - 3D Rougelite Bullet Hell Survival Game (Originally Vibecoded By Matt Wolfe and Claude Fable)", "url": "https://github.com/mreflow/cube-basher", "description": "", "popularity": 16, "language": "HTML", "size": 76}, {"source": "hn", "title": "I cloned a YC funded app in a day as an MVP", "url": "https://ai-tutor.mvpwrappers.com/", "description": "ai-tutor.mvpwrappers.com · 댓글 7개", "popularity": 28, "language": ""}, {"source": "github", "name": "ephemera", "title": "A photorealistic space exploration game in Unreal Engine 5, built with Claude Code.", "url": "https://github.com/0xWerz/ephemera", "description": "", "popularity": 13, "language": "C++", "size": 25833}, {"source": "hn", "title": "Appaca – AI Workspace for Operators", "url": "https://www.appaca.ai/", "description": "www.appaca.ai · 댓글 11개", "popularity": 23, "language": ""}, {"source": "github", "name": "NRLive", "title": "Upscaling to any game 100% vibe coded slop", "url": "https://github.com/Caliel666/NRLive", "description": "", "popularity": 13, "language": "C++", "size": 1366}, {"source": "hn", "title": "GitHub Detective – Investigate what a GitHub user has been up to", "url": "https://githubdetective.vercel.app", "description": "githubdetective.vercel.app · 댓글 8개", "popularity": 16, "language": ""}, {"source": "github", "name": "unmagic-mouse", "title": "Move your Mac cursor by tilting an AirPods case. Menu-bar app built with Claude Code.", "url": "https://github.com/Coolerwave/unmagic-mouse", "description": "", "popularity": 12, "language": "Shell", "size": 9}, {"source": "hn", "title": "Prettier Email Headers", "url": "https://emailheaders.dev/", "description": "emailheaders.dev · 댓글 0개", "popularity": 11, "language": ""}, {"source": "github", "name": "nova-lancer", "title": "Star Fox-inspired 3D rail shooter for the browser, built with Claude Code × Claude Opus 5.5 (MAX) — three.js,…", "url": "https://github.com/tanuu5/nova-lancer", "description": "", "popularity": 12, "language": "HTML", "size": 2832}, {"source": "hn", "title": "Sophomore at UMich, built an app with my dad", "url": "https://www.workjourney.ai/", "description": "www.workjourney.ai · 댓글 5개", "popularity": 9, "language": ""}, {"source": "github", "name": "geek-casino-cardputeradv", "title": "Silicon Casino — five-game offline casino for M5Stack Cardputer ADV (ESP32-S3). Slots, blackjack, video…", "url": "https://github.com/chatelp/geek-casino-cardputeradv", "description": "", "popularity": 12, "language": "C++", "size": 1446}, {"source": "github", "name": "fate-pv", "title": "Opus 5.5, Beethoven, and Fate — a code-rendered classical music video (three.js, score-driven), made with…", "url": "https://github.com/jtydhr88/fate-pv", "description": "", "popularity": 12, "language": "TypeScript", "size": 19777}, {"source": "github", "name": "DungeonsOfDejremake", "title": "A vibe-coded port of the classic 1995 game Mordor: the Depths of Dejenol", "url": "https://github.com/matteo-prosperi/DungeonsOfDejremake", "description": "", "popularity": 11, "language": "", "size": 18402}, {"source": "github", "name": "Brick-Breaker", "title": "A casual game I vibe-coded for fun by adarshcsea", "url": "https://github.com/adarshcsea/Brick-Breaker", "description": "", "popularity": 11, "language": "HTML", "size": 53}, {"source": "github", "name": "ferro-toggle", "title": "a ferrofluid dark mode switch made with claude opus 5.5. one html file, webgl 2, no libraries, no build step", "url": "https://github.com/argofowl/ferro-toggle", "description": "", "popularity": 10, "language": "HTML", "size": 1251}, {"source": "github", "name": "vibe-coding-fps-game", "title": "Multiplayer FPS Game build by vibe coding", "url": "https://github.com/vibecodingdev/vibe-coding-fps-game", "description": "", "popularity": 10, "language": "TypeScript", "size": 8650}, {"source": "github", "name": "esp32-gameos", "title": "A handheld game OS + six procedural games for the Waveshare ESP32-S3 Touch AMOLED 1.8 — built with Claude Code", "url": "https://github.com/MikeWilson/esp32-gameos", "description": "", "popularity": 9, "language": "C", "size": 685}, {"source": "github", "name": "demolition-derby", "title": "A Destruction Derby-style browser game with the Collect cars: a figure 8 with a deadly crossing and a…", "url": "https://github.com/drcollect/demolition-derby", "description": "", "popularity": 9, "language": "TypeScript", "size": 6907}, {"source": "github", "name": "civitas", "title": "Civitas: a browser-based multiplayer city builder in three.js and TypeScript where every citizen is…", "url": "https://github.com/reneodlt/civitas", "description": "", "popularity": 9, "language": "TypeScript", "size": 23627}, {"source": "github", "name": "dont-go-quiet-on-me", "title": "Don't Go Quiet On Me: a song and hand-drawn-in-code music video about the history of mech interp, made with…", "url": "https://github.com/neelnanda-io/dont-go-quiet-on-me", "description": "", "popularity": 9, "language": "JavaScript", "size": 43529}, {"source": "github", "name": "mountain-king", "title": "a mountain wakes up and fights you. play it in your browser. all code, no 3d models, no animation files, no…", "url": "https://github.com/StarKnightt/mountain-king", "description": "", "popularity": 8, "language": "HTML", "size": 8582}, {"source": "github", "name": "animation-pipeline", "title": "Films made with Claude Code: songs, cut-paper riso animation, kinetic type, all in code. First work: OPEN ALL…", "url": "https://github.com/bishpls/animation-pipeline", "description": "", "popularity": 8, "language": "Python", "size": 1830837}, {"source": "github", "name": "eclipse-tokyo", "title": "A 3D sword-action game made by vibe-coding", "url": "https://github.com/shim0114/eclipse-tokyo", "description": "", "popularity": 7, "language": "JavaScript", "size": 648372}, {"source": "github", "name": "opus-5.5-open-world-game", "title": "Felt World: a one-file open-world felt-and-yarn game with an underwater world, built with Claude Code and…", "url": "https://github.com/az9713/opus-5.5-open-world-game", "description": "", "popularity": 6, "language": "HTML", "size": 1307}, {"source": "github", "name": "sky-whale", "title": "a whale swimming through the sky over a seaside town at golden hour. fly around it in your browser. made with…", "url": "https://github.com/StarKnightt/sky-whale", "description": "", "popularity": 6, "language": "HTML", "size": 112834}, {"source": "github", "name": "gemini-fantasy", "title": "Final Fantasy style vibe-coded game", "url": "https://github.com/Jorge-D-Robles/gemini-fantasy", "description": "", "popularity": 6, "language": "JavaScript", "size": 35226}, {"source": "github", "name": "cards-rummy", "title": "Vibe-coded multiplayer rummy game platform with Convex Chef", "url": "https://github.com/KyzenDotSpace/cards-rummy", "description": "", "popularity": 6, "language": "TypeScript", "size": 67}, {"source": "github", "name": "cards-bluff", "title": "Vibe-coded realtime multiplayer bluff card game with Convex Chef", "url": "https://github.com/KyzenDotSpace/cards-bluff", "description": "", "popularity": 6, "language": "TypeScript", "size": 65}, {"source": "github", "name": "huedle", "title": "Huedle is a  color-guessing puzzle game inspired by Wordle. I vibe-coded this in about an hour.", "url": "https://github.com/bullet-ant/huedle", "description": "", "popularity": 6, "language": "Svelte", "size": 26}, {"source": "github", "name": "CrateBot5", "title": "Audio fingerprinting and intelligent music analysis suite for DJs. Built with Claude Code.", "url": "https://github.com/nraford7/CrateBot5", "description": "", "popularity": 5, "language": "Swift", "size": 38111}, {"source": "github", "name": "Play_cpp", "title": "Made with claude to help me play with the language of cpp", "url": "https://github.com/Tridhatri/Play_cpp", "description": "", "popularity": 5, "language": "C++", "size": 78}];
     const saved = loadData();
     if (saved) {
       showCards(saved.items);
       lastUpdated.textContent = "마지막 갱신: " + formatTime(saved.savedAt);
       setStatus("저장해 둔 목록 " + saved.items.length + "개를 보여주고 있어요. 새 목록은 새로고침을 누르세요.", "info");
     } else {
-      showCards([]);
-      setStatus("새로고침을 누르면 깃허브와 Hacker News에서 목록을 불러와요.", "info");
+      showCards(SNAPSHOT);
+      lastUpdated.textContent = "12월 26일에 받은 목록";
+      setStatus("12월 26일에 받아 둔 목록 " + SNAPSHOT.length + "개예요. 브라우저에서 열면 새로고침으로 최신 목록을 받아요.", "info");
     }
   </script>
 </body>
